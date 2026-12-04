@@ -1,0 +1,388 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HUB 8735 門禁儀表板</title>
+<style>
+  :root {
+    --bg: #f4f5f7;
+    --card: #ffffff;
+    --text: #1d2129;
+    --muted: #6b7280;
+    --line: #e3e6ea;
+    --standby: #9aa3af;
+    --detecting: #2f6fed;
+    --known: #1f9d55;
+    --unknown: #d63a3a;
+    --notice: #d98a00;
+    --shadow: 0 1px 2px rgba(0,0,0,.06), 0 4px 14px rgba(0,0,0,.05);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #111418;
+      --card: #1b1f25;
+      --text: #e8eaed;
+      --muted: #9aa3af;
+      --line: #2b3038;
+      --standby: #6b7480;
+      --detecting: #5b93ff;
+      --known: #3ec97a;
+      --unknown: #ff6464;
+      --notice: #f0b13a;
+      --shadow: none;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Noto Sans TC", "Microsoft JhengHei", sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 20px 16px 40px; }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 16px; }
+  h1 { font-size: 20px; margin: 0; }
+  .chips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 13px; padding: 4px 10px; border-radius: 999px;
+    background: var(--card); border: 1px solid var(--line); color: var(--muted);
+  }
+  .chip i { width: 8px; height: 8px; border-radius: 50%; background: var(--standby); display: inline-block; }
+  .chip.ok i { background: var(--known); }
+  .chip.bad i { background: var(--unknown); }
+  .chip.wait i { background: var(--notice); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; box-shadow: var(--shadow); padding: 18px; }
+  #status { display: flex; align-items: center; gap: 18px; transition: border-color .2s; }
+  #status.alert { border-color: var(--unknown); animation: flash 1s ease-in-out infinite alternate; }
+  @keyframes flash { from { box-shadow: 0 0 0 0 transparent; } to { box-shadow: 0 0 0 5px color-mix(in srgb, var(--unknown) 35%, transparent); } }
+  @media (prefers-reduced-motion: reduce) { #status.alert { animation: none; } }
+  #lamp { flex: none; width: 72px; height: 72px; border-radius: 50%; background: var(--standby); transition: background .25s; }
+  #statusLabel { font-size: 26px; font-weight: 700; line-height: 1.2; }
+  #statusHint { color: var(--muted); font-size: 14px; margin-top: 2px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin: 12px 0; }
+  .tile .k { font-size: 13px; color: var(--muted); }
+  .tile .v { font-size: 20px; font-weight: 600; margin-top: 2px; }
+  .tile.dim .v { color: var(--muted); }
+  .logHead { display: flex; align-items: center; justify-content: space-between; margin: 20px 0 8px; }
+  h2 { font-size: 16px; margin: 0; }
+  button {
+    font: inherit; font-size: 13px; color: var(--muted); background: transparent;
+    border: 1px solid var(--line); border-radius: 8px; padding: 4px 10px; cursor: pointer;
+  }
+  button:hover { color: var(--text); }
+  #log { list-style: none; margin: 0; padding: 0; }
+  #log li { display: flex; gap: 12px; align-items: baseline; padding: 10px 0; border-top: 1px solid var(--line); }
+  #log li:first-child { border-top: 0; }
+  #log .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; transform: translateY(1px); }
+  #log .time { flex: none; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; min-width: 8.5em; }
+  #log .msg { word-break: break-word; }
+  #empty { color: var(--muted); padding: 6px 0; }
+  .banner { margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; background: color-mix(in srgb, var(--unknown) 12%, var(--card)); border: 1px solid var(--unknown); font-size: 14px; }
+  .banner[hidden] { display: none; }
+  footer { margin-top: 22px; font-size: 12.5px; color: var(--muted); }
+  footer code { background: var(--card); border: 1px solid var(--line); padding: 1px 6px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>HUB 8735 門禁儀表板</h1>
+    <div class="chips">
+      <span class="chip wait" id="chipMqtt"><i></i><span>連線中…</span></span>
+      <span class="chip" id="chipBoard"><i></i><span>板子:未知</span></span>
+    </div>
+  </header>
+
+  <p class="banner" id="banner" hidden></p>
+
+  <section class="card" id="status" aria-live="polite">
+    <div id="lamp"></div>
+    <div>
+      <div id="statusLabel">等待資料…</div>
+      <div id="statusHint">還沒有收到板子的狀態</div>
+    </div>
+  </section>
+
+  <section class="grid">
+    <div class="card tile" id="tPir"><div class="k">人體紅外線</div><div class="v">—</div></div>
+    <div class="card tile" id="tDoor"><div class="k">門</div><div class="v">—</div></div>
+    <div class="card tile" id="tUp"><div class="k">板子已運轉</div><div class="v">—</div></div>
+    <div class="card tile" id="tSeen"><div class="k">最後更新</div><div class="v">—</div></div>
+  </section>
+
+  <div class="logHead">
+    <h2>警報紀錄</h2>
+    <button id="clearLog" type="button">清除紀錄</button>
+  </div>
+  <section class="card">
+    <div id="empty">目前沒有紀錄</div>
+    <ul id="log"></ul>
+  </section>
+
+  <footer>
+    <p>時間是這個網頁收到訊息的時間 (板子沒有時鐘)。網頁沒開著的時候發生的事件不會被記錄,只有最後一次狀態會保留。</p>
+    <p>資料經過公開的 MQTT 伺服器,別人也可能看到,也可能亂發訊息。主題:<code id="topicShown"></code></p>
+  </footer>
+</main>
+
+<script>
+(function () {
+  "use strict";
+
+  // ===== 請修改這裡:要和 .ino 裡的 MQTT_BASE 一樣 =====
+  var BASE_TOPIC = "hub8735-acb6fd7296";
+  var BROKER_URL = "wss://broker.emqx.io:8084/mqtt";
+  // ====================================================
+
+  var params = new URLSearchParams(location.search);
+  if (params.get("t")) BASE_TOPIC = params.get("t");
+  var DEMO = params.get("demo") === "1";
+  var STALE_MS = 35000;      // 板子每 10 秒送一次心跳,超過 35 秒沒收到就當作過期
+  var LOG_MAX = 100;
+  var LS_KEY = "hub8735-log-" + BASE_TOPIC;
+
+  var STATES = {
+    standby:   { label: "待機",         hint: "沒有人,感測器都沒有觸發", color: "--standby" },
+    detecting: { label: "辨識中",       hint: "有人出現,鏡頭正在辨識",   color: "--detecting" },
+    known:     { label: "認出已註冊的人", hint: "有已註冊的人在場",         color: "--known" },
+    unknown:   { label: "陌生人",       hint: "只看到未註冊的人",         color: "--unknown" }
+  };
+
+  var EVENTS = {
+    stranger:   { text: function () { return "偵測到陌生人"; },                       color: "--unknown", alert: true },
+    door:       { text: function () { return "門被打開,但沒認出任何已註冊的人"; },   color: "--unknown", alert: true },
+    notice:     { text: function (n) { return (n || "已註冊的人") + " 和一位未註冊的人同時出現"; }, color: "--notice", alert: false },
+    door_open:  { text: function () { return "門被打開"; },                           color: "--detecting", alert: false },
+    door_close: { text: function () { return "門已關上"; },                           color: "--standby", alert: false }
+  };
+
+  var $ = function (id) { return document.getElementById(id); };
+  var lastSeen = 0;
+  var boardOnline = null;
+  var alertUntil = 0;
+  var lastUp = null;
+
+  $("topicShown").textContent = BASE_TOPIC + "/…";
+
+  function setChip(el, cls, text) {
+    el.className = "chip " + cls;
+    el.lastElementChild.textContent = text;
+  }
+
+  function cssVar(name) { return "var(" + name + ")"; }
+
+  function fmtTime(d) {
+    var p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return (d.getMonth() + 1) + "/" + d.getDate() + " " + p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+
+  function fmtClock(d) {
+    var p = function (n) { return (n < 10 ? "0" : "") + n; };
+    return p(d.getHours()) + ":" + p(d.getMinutes()) + ":" + p(d.getSeconds());
+  }
+
+  function fmtUp(sec) {
+    if (typeof sec !== "number" || !isFinite(sec)) return "—";
+    var h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
+    if (h > 0) return h + " 小時 " + m + " 分";
+    if (m > 0) return m + " 分 " + s + " 秒";
+    return s + " 秒";
+  }
+
+  function setTile(id, text, dim) {
+    var t = $(id);
+    t.lastElementChild.textContent = text;
+    t.classList.toggle("dim", !!dim);
+  }
+
+  function renderState(msg) {
+    var st = STATES[msg.state] || STATES.standby;
+    $("lamp").style.background = cssVar(st.color);
+    $("statusLabel").textContent = st.label;
+    $("statusHint").textContent = st.hint;
+    setTile("tPir", msg.pir ? "有人" : "無人", !msg.pir);
+    setTile("tDoor", msg.door ? "打開" : "關上", false);
+    lastUp = typeof msg.up === "number" ? msg.up : null;
+    setTile("tUp", fmtUp(lastUp), false);
+    lastSeen = Date.now();
+    setTile("tSeen", fmtClock(new Date(lastSeen)), false);
+    refreshAlertFlash();
+  }
+
+  function refreshAlertFlash() {
+    var on = Date.now() < alertUntil;
+    $("status").classList.toggle("alert", on);
+    document.title = (on ? "⚠ 警報 · " : "") + "HUB 8735 門禁儀表板";
+  }
+
+  // ---------- 紀錄 ----------
+  var log = [];
+
+  function loadLog() {
+    try {
+      var raw = localStorage.getItem(LS_KEY);
+      if (raw) {
+        var arr = JSON.parse(raw);
+        if (Array.isArray(arr)) log = arr.filter(function (e) { return e && typeof e.t === "number" && EVENTS[e.type]; }).slice(0, LOG_MAX);
+      }
+    } catch (e) { /* 瀏覽器不給用 localStorage 時,只在這個分頁記著 */ }
+  }
+
+  function saveLog() {
+    try { localStorage.setItem(LS_KEY, JSON.stringify(log)); } catch (e) { /* 忽略 */ }
+  }
+
+  function renderLog() {
+    var ul = $("log");
+    while (ul.firstChild) ul.removeChild(ul.firstChild);
+    $("empty").hidden = log.length > 0;
+    log.forEach(function (e) {
+      var def = EVENTS[e.type];
+      var li = document.createElement("li");
+      var dot = document.createElement("span");
+      dot.className = "dot";
+      dot.style.background = cssVar(def.color);
+      var time = document.createElement("span");
+      time.className = "time";
+      time.textContent = fmtTime(new Date(e.t));
+      var msg = document.createElement("span");
+      msg.className = "msg";
+      msg.textContent = def.text(e.name);     // 用 textContent,公開 MQTT 上的內容不當成 HTML
+      li.appendChild(dot); li.appendChild(time); li.appendChild(msg);
+      ul.appendChild(li);
+    });
+  }
+
+  function addEvent(msg) {
+    var def = EVENTS[msg.type];
+    if (!def) return;
+    var name = typeof msg.name === "string" ? msg.name.slice(0, 31) : "";
+    log.unshift({ t: Date.now(), type: msg.type, name: name });
+    if (log.length > LOG_MAX) log.length = LOG_MAX;
+    saveLog();
+    renderLog();
+    if (def.alert) { alertUntil = Date.now() + 15000; refreshAlertFlash(); }
+  }
+
+  $("clearLog").addEventListener("click", function () { log = []; saveLog(); renderLog(); });
+
+  // ---------- 收到 MQTT 訊息 ----------
+  function onMessage(topic, payload) {
+    var text = String(payload);
+    if (topic === BASE_TOPIC + "/online") {
+      boardOnline = text.trim() === "1";
+      setChip($("chipBoard"), boardOnline ? "ok" : "bad", boardOnline ? "板子:在線" : "板子:離線");
+      return;
+    }
+    var msg;
+    try { msg = JSON.parse(text); } catch (e) { return; }
+    if (!msg || typeof msg !== "object") return;
+    if (topic === BASE_TOPIC + "/state") renderState(msg);
+    else if (topic === BASE_TOPIC + "/event") addEvent(msg);
+  }
+
+  // ---------- 過期檢查 ----------
+  setInterval(function () {
+    refreshAlertFlash();
+    if (lastSeen && Date.now() - lastSeen > STALE_MS) {
+      $("statusHint").textContent = "資料已過期,超過 " + Math.round(STALE_MS / 1000) + " 秒沒收到板子的狀態";
+      $("lamp").style.background = cssVar("--standby");
+      $("lamp").style.opacity = ".45";
+    } else {
+      $("lamp").style.opacity = "1";
+    }
+  }, 1000);
+
+  // ---------- 連線 ----------
+  function showBanner(text) {
+    var b = $("banner");
+    b.textContent = text;
+    b.hidden = !text;
+  }
+
+  function startMqtt() {
+    var client = window.mqtt.connect(BROKER_URL, {
+      clientId: "web-" + Math.random().toString(16).slice(2, 10),
+      reconnectPeriod: 3000,
+      connectTimeout: 10000,
+      clean: true
+    });
+    client.on("connect", function () {
+      setChip($("chipMqtt"), "ok", "已連線");
+      showBanner("");
+      client.subscribe([BASE_TOPIC + "/state", BASE_TOPIC + "/event", BASE_TOPIC + "/online"]);
+    });
+    client.on("reconnect", function () { setChip($("chipMqtt"), "wait", "重新連線中…"); });
+    client.on("offline",   function () { setChip($("chipMqtt"), "bad", "已斷線"); });
+    client.on("close",     function () { setChip($("chipMqtt"), "bad", "已斷線"); });
+    client.on("error", function (err) {
+      setChip($("chipMqtt"), "bad", "連線錯誤");
+      showBanner("連不上 MQTT 伺服器 (" + BROKER_URL + ")。學校網路有時會擋 WebSocket,可以換手機熱點試試。");
+    });
+    client.on("message", function (topic, payload) { onMessage(topic, payload); });
+  }
+
+  function loadScript(urls, done) {
+    var i = 0;
+    (function next() {
+      if (i >= urls.length) { done(false); return; }
+      var s = document.createElement("script");
+      s.src = urls[i++];
+      s.onload = function () { done(true); };
+      s.onerror = function () { s.remove(); next(); };
+      document.head.appendChild(s);
+    })();
+  }
+
+  // ---------- 示範模式 (?demo=1):沒有板子也能看畫面 ----------
+  function startDemo() {
+    setChip($("chipMqtt"), "wait", "示範模式");
+    setChip($("chipBoard"), "wait", "板子:模擬");
+    showBanner("目前是示範模式,資料是假的。把網址最後面的「?demo=1」拿掉,就會連真正的板子。");
+    var up = 120;
+    var script = [
+      { state: "standby",   pir: 0, door: 0 },
+      { state: "detecting", pir: 1, door: 0 },
+      { state: "known",     pir: 1, door: 0 },
+      { state: "known",     pir: 1, door: 0, ev: { type: "notice", name: "Sam" } },
+      { state: "detecting", pir: 1, door: 0 },
+      { state: "unknown",   pir: 1, door: 0, ev: { type: "stranger" } },
+      { state: "standby",   pir: 0, door: 0 },
+      { state: "detecting", pir: 0, door: 1, ev: { type: "door_open" } },
+      { state: "detecting", pir: 0, door: 1, ev: { type: "door" } },
+      { state: "standby",   pir: 0, door: 0, ev: { type: "door_close" } }
+    ];
+    var i = 0;
+    function step() {
+      var s = script[i % script.length];
+      up += 4;
+      renderState({ state: s.state, pir: s.pir, door: s.door, up: up });
+      if (s.ev) addEvent(s.ev);
+      i++;
+    }
+    step();
+    setInterval(step, 3000);
+  }
+
+  loadLog();
+  renderLog();
+
+  if (DEMO) { startDemo(); return; }
+
+  loadScript([
+    "https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js",
+    "https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"
+  ], function (ok) {
+    if (!ok || !window.mqtt) {
+      setChip($("chipMqtt"), "bad", "載入失敗");
+      showBanner("MQTT 函式庫載入失敗 (可能被網路擋住)。檢查網路後重新整理,或改用手機熱點。");
+      return;
+    }
+    startMqtt();
+  });
+})();
+</script>
+</body>
+</html>
