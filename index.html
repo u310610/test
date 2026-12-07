@@ -81,6 +81,8 @@
   #empty { color: var(--muted); padding: 6px 0; }
   .banner { margin: 0 0 12px; padding: 10px 14px; border-radius: 10px; background: color-mix(in srgb, var(--unknown) 12%, var(--card)); border: 1px solid var(--unknown); font-size: 14px; }
   .banner[hidden] { display: none; }
+  footer { display: none; }                 /* 預設隱藏頁尾;網址後面加 ?debug=1 才會顯示診斷 */
+  footer.show { display: block; }
   footer { margin-top: 22px; font-size: 12.5px; color: var(--muted); }
   footer code { background: var(--card); border: 1px solid var(--line); padding: 1px 6px; border-radius: 6px; }
 </style>
@@ -122,11 +124,9 @@
   </section>
 
   <footer>
-    
     <p>時間是這個網頁收到訊息的時間 (板子沒有時鐘)。網頁沒開著的時候發生的事件不會被記錄,只有最後一次狀態會保留。</p>
     <p>診斷:<code id="diag">等待中…</code></p>
     <p>資料經過公開的 MQTT 伺服器,別人也可能看到,也可能亂發訊息。主題:<code id="topicShown"></code></p>
-      
   </footer>
 </main>
 
@@ -142,6 +142,7 @@
   var params = new URLSearchParams(location.search);
   if (params.get("t")) BASE_TOPIC = params.get("t");
   var DEMO = params.get("demo") === "1";
+  if (params.get("debug") === "1") { var ft = document.querySelector("footer"); if (ft) ft.classList.add("show"); }
   var STALE_MS = 35000;      // 板子每 10 秒送一次心跳,超過 35 秒沒收到就當作過期
   var LOG_MAX = 100;
   var LS_KEY = "hub8735-log-" + BASE_TOPIC;
@@ -166,8 +167,9 @@
   var boardOnline = null;
   var alertUntil = 0;
   var lastUp = null;
+  var msgCount = 0, evCount = 0;
 
-  $("topicShown").textContent = BASE_TOPIC + "/…";
+  if ($("topicShown")) $("topicShown").textContent = BASE_TOPIC + "/…";
 
   function setChip(el, cls, text) {
     el.className = "chip " + cls;
@@ -275,6 +277,13 @@
   // ---------- 收到 MQTT 訊息 ----------
   function onMessage(topic, payload, retained) {
     var text = String(payload);
+    msgCount++;
+    if (topic === BASE_TOPIC + "/event") {
+      evCount++;
+      diag("evt", "事件:收到 " + evCount + " 筆,最後一筆 " + text.slice(0, 90));
+    } else if (topic === BASE_TOPIC + "/state") {
+      diag("cnt", "狀態:收到 " + (msgCount - evCount) + " 筆");
+    }
     if (topic === BASE_TOPIC + "/online") {
       boardOnline = text.trim() === "1";
       setChip($("chipBoard"), boardOnline ? "ok" : "bad", boardOnline ? "板子:在線" : "板子:離線");
