@@ -122,10 +122,9 @@
   </section>
 
   <footer>
-    <!--
-     <p>時間是這個網頁收到訊息的時間 (板子沒有時鐘)。網頁沒開著的時候發生的事件不會被記錄,只有最後一次狀態會保留。</p>
-     <p>資料經過公開的 MQTT 伺服器,別人也可能看到,也可能亂發訊息。主題:<code id="topicShown"></code></p>
-    -->
+    <p>時間是這個網頁收到訊息的時間 (板子沒有時鐘)。網頁沒開著的時候發生的事件不會被記錄,只有最後一次狀態會保留。</p>
+    <p>診斷:<code id="diag">等待中…</code></p>
+    <p>資料經過公開的 MQTT 伺服器,別人也可能看到,也可能亂發訊息。主題:<code id="topicShown"></code></p>
   </footer>
 </main>
 
@@ -210,6 +209,7 @@
     setTile("tUp", fmtUp(lastUp), false);
     lastSeen = Date.now();
     setTile("tSeen", fmtClock(new Date(lastSeen)), false);
+    diag("raw", "最後收到的狀態:" + JSON.stringify({ state: msg.state, pir: msg.pir, door: msg.door, up: msg.up }) + (msg.__retained ? " (舊的保留資料)" : ""));
     refreshAlertFlash();
   }
 
@@ -271,7 +271,7 @@
   $("clearLog").addEventListener("click", function () { log = []; saveLog(); renderLog(); });
 
   // ---------- 收到 MQTT 訊息 ----------
-  function onMessage(topic, payload) {
+  function onMessage(topic, payload, retained) {
     var text = String(payload);
     if (topic === BASE_TOPIC + "/online") {
       boardOnline = text.trim() === "1";
@@ -281,7 +281,7 @@
     var msg;
     try { msg = JSON.parse(text); } catch (e) { return; }
     if (!msg || typeof msg !== "object") return;
-    if (topic === BASE_TOPIC + "/state") renderState(msg);
+    if (topic === BASE_TOPIC + "/state") { msg.__retained = !!retained; renderState(msg); }
     else if (topic === BASE_TOPIC + "/event") addEvent(msg);
   }
 
@@ -323,19 +323,61 @@
       setChip($("chipMqtt"), "bad", "連線錯誤");
       showBanner("連不上 MQTT 伺服器 (" + BROKER_URL + ")。學校網路有時會擋 WebSocket,可以換手機熱點試試。");
     });
-    client.on("message", function (topic, payload) { onMessage(topic, payload); });
+    client.on("message", function (topic, payload, packet) { onMessage(topic, payload, packet && packet.retain); });
+  }
+
+  // ---------- 診斷:顯示在頁面最下面,方便知道卡在哪一步 ----------
+  var diagLines = {};
+  function diag(key, text) {
+    diagLines[key] = text;
+    var el = $("diag");
+    if (!el) return;
+    el.textContent = Object.keys(diagLines).map(function (k) { return diagLines[k]; }).join(" | ");
   }
 
   function loadScript(urls, done) {
     var i = 0;
     (function next() {
       if (i >= urls.length) { done(false); return; }
+      var url = urls[i++];
+      var host = url.split("/")[2];
+      var finished = false;
+      diag("lib", "函式庫:從 " + host + " 載入中…");
       var s = document.createElement("script");
-      s.src = urls[i++];
-      s.onload = function () { done(true); };
-      s.onerror = function () { s.remove(); next(); };
+      var timer = setTimeout(function () {
+        if (finished) return;
+        finished = true;
+        diag("lib", "函式庫:" + host + " 逾時 (6 秒沒回應)");
+        s.remove();
+        next();
+      }, 6000);
+      s.src = url;
+      s.onload = function () {
+        if (finished) return;
+        finished = true; clearTimeout(timer);
+        diag("lib", "函式庫:已從 " + host + " 載入");
+        done(true);
+      };
+      s.onerror = function () {
+        if (finished) return;
+        finished = true; clearTimeout(timer);
+        diag("lib", "函式庫:" + host + " 載入失敗");
+        s.remove(); next();
+      };
       document.head.appendChild(s);
     })();
+  }
+
+  // 不靠函式庫,直接測試瀏覽器連不連得到 broker 的 WebSocket
+  function probeWebSocket() {
+    var ws, done = false;
+    function finish(msg) { if (done) return; done = true; diag("ws", "WebSocket:" + msg); try { ws.close(); } catch (e) {} }
+    try { ws = new WebSocket(BROKER_URL, "mqtt"); } catch (e) { finish("無法建立 (" + e.message + ")"); return; }
+    diag("ws", "WebSocket:測試中…");
+    var t = setTimeout(function () { finish("逾時,8 秒內連不上 (可能被網路擋住)"); }, 8000);
+    ws.onopen = function () { clearTimeout(t); finish("可以連上 broker"); };
+    ws.onerror = function () { clearTimeout(t); finish("連線被拒絕或被擋住"); };
+    ws.onclose = function () { clearTimeout(t); finish("連線被關閉 (沒連上)"); };
   }
 
   // ---------- 示範模式 (?demo=1):沒有板子也能看畫面 ----------
@@ -372,6 +414,14 @@
   renderLog();
 
   if (DEMO) { startDemo(); return; }
+
+  probeWebSocket();
+  setTimeout(function () {
+    if ($("chipMqtt").textContent.indexOf("連線中") >= 0) {
+      setChip($("chipMqtt"), "bad", "連線逾時");
+      showBanner("等了很久還是沒連上。請看最下面「診斷」那一行,告訴我它顯示什麼。");
+    }
+  }, 15000);
 
   loadScript([
     "https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js",
